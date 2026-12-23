@@ -1,0 +1,1339 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Daisy · Lily · Hydrangea — 3D ASCII Bouquet</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
+    }
+    #stage-wrap {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
+    }
+    #bouquet-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: pointer;
+    }
+    .glass-btn {
+      background: rgba(16, 18, 28, 0.58);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+    .glass-btn:hover {
+      background: rgba(32, 36, 56, 0.78);
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+    .glass-btn:active {
+      transform: scale(0.92);
+    }
+    #toast {
+      transition: opacity 0.3s ease, transform 0.3s ease;
+    }
+  </style>
+</head>
+<body class="bg-black text-white">
+
+  <!-- Full-viewport Canvas Container -->
+  <div id="stage-wrap">
+    <canvas id="bouquet-canvas"></canvas>
+  </div>
+
+  <!-- Top-Right Minimal Floating Controls -->
+  <div class="fixed top-4 right-4 z-20 flex items-center gap-2">
+    <button id="btn-play" title="Play / Pause" aria-label="Play or Pause"
+      class="glass-btn w-11 h-11 rounded-full flex items-center justify-center text-slate-200 shadow-lg">
+      <!-- Pause Icon (default playing) -->
+      <svg id="icon-pause" class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+        <rect x="6" y="5" width="4" height="14" rx="1.2"></rect>
+        <rect x="14" y="5" width="4" height="14" rx="1.2"></rect>
+      </svg>
+      <!-- Play Icon (hidden by default) -->
+      <svg id="icon-play" class="w-5 h-5 hidden" fill="currentColor" viewBox="0 0 24 24">
+        <path d="M8 5.14v14l11-7-11-7z"></path>
+      </svg>
+    </button>
+
+    <button id="btn-seed" title="Susun Ulang Buket (New Seed)" aria-label="New Seed"
+      class="glass-btn w-11 h-11 rounded-full flex items-center justify-center text-slate-200 shadow-lg">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+        <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+        <path d="M3 3v5h5"></path>
+        <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+        <path d="M16 16h5v5"></path>
+      </svg>
+    </button>
+
+    <button id="btn-save" title="Simpan Wallpaper PNG" aria-label="Save PNG"
+      class="glass-btn w-11 h-11 rounded-full flex items-center justify-center text-slate-200 shadow-lg">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" y1="15" x2="12" y2="3"></line>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Bottom-Left Minimal Monospace HUD -->
+  <div id="hud" class="fixed bottom-5 left-5 z-20 pointer-events-none select-none leading-snug tracking-tight">
+    <div class="text-xs sm:text-sm font-semibold text-slate-200/95">daisy &middot; lily &middot; hydrangea</div>
+    <div id="hud-stats" class="text-[11px] sm:text-xs text-slate-400/90 mt-0.5">45 stems &nbsp;&nbsp; scent 0%</div>
+    <div id="hud-letters" class="text-[11px] sm:text-xs text-slate-400/80">letters 0</div>
+  </div>
+
+  <!-- Subtle Toast Notification -->
+  <div id="toast" class="fixed bottom-6 right-5 z-30 pointer-events-none opacity-0 translate-y-2 px-3.5 py-2 rounded-full text-xs text-slate-100 glass-btn">
+    Tersimpan sebagai PNG
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONSTANTS & MATERIAL DEFINITIONS
+      // =========================================================================
+      const TAU = Math.PI * 2;
+      const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+      const M = {
+        NONE: 0,
+        SMOKE: 1,
+        STAR: 2,
+        STEM: 3,
+        DAISY: 4,
+        LILY: 5,
+        HYDRANGEA: 6,
+        WRAP: 7,
+        TWINE: 8,
+        TAG: 9,
+        SCENT: 10,
+        SPARK: 11,
+      };
+
+      const WORDS = {
+        [M.SMOKE]: 'mist',
+        [M.STAR]: '·.',
+        [M.STEM]: 'stem',
+        [M.DAISY]: 'daisy',
+        [M.LILY]: 'lily',
+        [M.HYDRANGEA]: 'hydrangea',
+        [M.WRAP]: 'cellophane',
+        [M.TWINE]: 'twine',
+        [M.TAG]: 'bloomwithgrace',
+        [M.SCENT]: '·*',
+        [M.SPARK]: '*+·',
+      };
+
+      // Palette (RGB 0..1)
+      const rgb = (r, g, b) => [r / 255, g / 255, b / 255];
+
+      const PAL = {
+        key: rgb(255, 248, 240),
+        ambient: rgb(135, 152, 205),
+        rim: rgb(190, 210, 255),
+        glow: rgb(235, 224, 255),
+
+        daisyPetal: rgb(248, 246, 238),
+        daisyBase: rgb(232, 224, 192),
+        daisyCenterBright: rgb(255, 208, 64),
+        daisyCenterDeep: rgb(205, 138, 28),
+
+        lilyWhite: rgb(252, 244, 248),
+        lilyBlush: rgb(244, 158, 190),
+        lilyThroat: rgb(212, 228, 148),
+        lilyAnther: rgb(196, 94, 42),
+
+        hydrangea: [
+          rgb(118, 168, 248), // sky blue
+          rgb(148, 142, 242), // periwinkle
+          rgb(178, 198, 255), // pale blue
+          rgb(210, 168, 242), // soft lilac
+        ],
+
+        stem: rgb(72, 128, 84),
+        foot: rgb(56, 98, 72),
+        stemHead: rgb(96, 148, 92),
+
+        film: rgb(146, 178, 245),
+        filmShine: rgb(235, 242, 255),
+        twine: rgb(192, 168, 138),
+        tag: rgb(228, 218, 206),
+
+        smokeBlue: rgb(74, 108, 182),
+        smokeRose: rgb(138, 94, 156),
+        halo: rgb(92, 112, 178),
+        star: rgb(224, 232, 255),
+        scent: rgb(242, 234, 210),
+        sparkle: rgb(255, 248, 242),
+      };
+
+      // World geometry constants (matching original proportions)
+      const FRAME_W = 720;
+      const CAM_CX = 360;
+      const CAM_CY = 700;
+      const KNOT = [356, 920, 0];
+      const CONE_H = 310;
+      const CONE_TILT = 0.30;
+      const CONE_R0 = 22;
+      const CONE_R1 = 258;
+      const SKIRT = 0.27;
+      const N_HYDRANGEA = 9;
+      const N_LILY = 10;
+      const N_DAISY = 26;
+      const TOTAL_STEMS = N_HYDRANGEA + N_LILY + N_DAISY;
+
+      const AXIS = [0, -Math.cos(CONE_TILT), Math.sin(CONE_TILT)];
+      const DEPTH_WAY = [0, Math.sin(CONE_TILT), Math.cos(CONE_TILT)];
+      const LIGHT_DIR = norm3([-0.42, -0.66, 0.62]);
+      const HALF_DIR = norm3([LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2] + 1]);
+
+      // =========================================================================
+      // 2. MATH & PRNG UTILITIES
+      // =========================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function randRange(rng, lo, hi) {
+        return lo + (hi - lo) * rng();
+      }
+
+      function randNorm(rng, std = 1) {
+        const u = Math.max(1e-6, rng());
+        const v = rng();
+        return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v) * std;
+      }
+
+      function clamp(v, lo, hi) {
+        return v < lo ? lo : v > hi ? hi : v;
+      }
+
+      function smoothstep(lo, hi, v) {
+        const t = clamp((v - lo) / (hi - lo), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function mix3(a, b, t) {
+        return [
+          a[0] + (b[0] - a[0]) * t,
+          a[1] + (b[1] - a[1]) * t,
+          a[2] + (b[2] - a[2]) * t,
+        ];
+      }
+
+      function norm3(v) {
+        const l = Math.hypot(v[0], v[1], v[2]) || 1e-6;
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+
+      function cross3(a, b) {
+        return [
+          a[1] * b[2] - a[2] * b[1],
+          a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0],
+        ];
+      }
+
+      function dot3(a, b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      }
+
+      function basisFromUp(upIn) {
+        const up = norm3(upIn);
+        const ref = Math.abs(up[2]) > 0.85 ? [1, 0, 0] : [0, 0, 1];
+        const right = norm3(cross3(up, ref));
+        const fwd = cross3(right, up);
+        return [right, fwd, up];
+      }
+
+      function triangleWave(v) {
+        const m = ((v % 1) + 1) % 1;
+        return 1 - Math.abs(2 * m - 1);
+      }
+
+      function catmullRom(pts, t) {
+        const n = pts.length;
+        const scaled = clamp(t, 0, 1) * (n - 1);
+        const idx = Math.min(Math.floor(scaled), n - 2);
+        const f = scaled - idx;
+        const f2 = f * f;
+        const f3 = f2 * f;
+
+        const p0 = idx > 0 ? pts[idx - 1] : [2 * pts[0][0] - pts[1][0], 2 * pts[0][1] - pts[1][1], 2 * pts[0][2] - pts[1][2]];
+        const p1 = pts[idx];
+        const p2 = pts[idx + 1];
+        const p3 = idx + 2 < n ? pts[idx + 2] : [2 * pts[n - 1][0] - pts[n - 2][0], 2 * pts[n - 1][1] - pts[n - 2][1], 2 * pts[n - 1][2] - pts[n - 2][2]];
+
+        const out = [0, 0, 0];
+        for (let k = 0; k < 3; k++) {
+          out[k] = 0.5 * (
+            2 * p1[k] +
+            (p2[k] - p0[k]) * f +
+            (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f2 +
+            (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * f3
+          );
+        }
+        return out;
+      }
+
+      // =========================================================================
+      // 3. STATE & CANVAS SETUP
+      // =========================================================================
+      const canvas = document.getElementById('bouquet-canvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const hudStats = document.getElementById('hud-stats');
+      const hudLetters = document.getElementById('hud-letters');
+      const toastEl = document.getElementById('toast');
+
+      // Offscreen canvases for crisp ASCII + Bloom glow
+      const asciiCanvas = document.createElement('canvas');
+      const asciiCtx = asciiCanvas.getContext('2d', { alpha: false });
+      const bloomCanvas = document.createElement('canvas');
+      const bloomCtx = bloomCanvas.getContext('2d', { alpha: false });
+
+      let currentSeed = 24;
+      let isPlaying = true;
+      let animTime = 0;
+      let lastFrameTime = performance.now();
+
+      // Grid & projection metrics
+      let W = 0, H = 0, dpr = 1;
+      let cols = 0, rows = 0;
+      let cellW = 7, cellH = 8;
+      let fontSize = 8;
+      let projK = 1, shiftX = 0, shiftY = 0;
+
+      // Cached 3D scene buffers (at grid resolution: cols * rows)
+      let baseR, baseG, baseB, baseDepth, baseKind, baseSway;
+      let filmR, filmG, filmB, filmA, filmDepth;
+      let frameR, frameG, frameB, frameKind;
+
+      // Dynamic particle systems
+      let bloomCenters = [];
+      let filmPoints = [];
+      let stars = [];
+      let scentParticles = [];
+      let sparkles = [];
+      let touchBursts = [];
+      let gustStrength = 0;
+      let gustPhase = 0;
+      let activeLetterCount = 0;
+
+      // =========================================================================
+      // 4. 3D BOUQUET GENERATOR & RASTERIZER
+      // =========================================================================
+      function coneRadius(angle) {
+        return CONE_R1 * (1 + 0.14 * Math.cos(angle - 0.4));
+      }
+
+      function conePoint(u, angle, r) {
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        const sx = ca;
+        const sy = sa * DEPTH_WAY[1];
+        const sz = sa * DEPTH_WAY[2];
+        return [
+          KNOT[0] + AXIS[0] * CONE_H * u + r * sx,
+          KNOT[1] + AXIS[1] * CONE_H * u + r * sy,
+          KNOT[2] + AXIS[2] * CONE_H * u + r * sz,
+        ];
+      }
+
+      function plotBase(x, y, z, nx, ny, nz, cr, cg, cb, kind, gloss, glow, swayW) {
+        const gx = Math.floor(x * projK + shiftX);
+        const gy = Math.floor(y * projK + shiftY);
+        if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) return;
+        const idx = gy * cols + gx;
+        if (z <= baseDepth[idx]) return;
+
+        // Flip normal toward viewer if needed
+        if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+
+        baseDepth[idx] = z;
+        baseKind[idx] = kind;
+        baseSway[idx] = swayW;
+
+        // Directional key + wrap diffuse + rim + specular + glow
+        const ndl = nx * LIGHT_DIR[0] + ny * LIGHT_DIR[1] + nz * LIGHT_DIR[2];
+        const lit = clamp((ndl + 0.28) / 1.28, 0, 1);
+        const rim = 0.80 * Math.pow(1 - clamp(nz, 0, 1), 2.2);
+        const ndh = clamp(nx * HALF_DIR[0] + ny * HALF_DIR[1] + nz * HALF_DIR[2], 0, 1);
+        const spec = gloss * Math.pow(ndh, 16) * 1.4;
+
+        const maxC = Math.max(cr, cg, cb, 0.001);
+        const hr = cr / maxC, hg = cg / maxC, hb = cb / maxC;
+
+        const lr = 1.42 * lit * PAL.key[0] + 0.28 * PAL.ambient[0];
+        const lg = 1.42 * lit * PAL.key[1] + 0.28 * PAL.ambient[1];
+        const lb = 1.42 * lit * PAL.key[2] + 0.28 * PAL.ambient[2];
+
+        baseR[idx] = cr * lr + rim * PAL.rim[0] * (0.3 + 0.7 * hr) + spec * PAL.key[0] + glow * PAL.glow[0] * (0.4 + 0.6 * hr);
+        baseG[idx] = cg * lg + rim * PAL.rim[1] * (0.3 + 0.7 * hg) + spec * PAL.key[1] + glow * PAL.glow[1] * (0.4 + 0.6 * hg);
+        baseB[idx] = cb * lb + rim * PAL.rim[2] * (0.3 + 0.7 * hb) + spec * PAL.key[2] + glow * PAL.glow[2] * (0.4 + 0.6 * hb);
+      }
+
+      function plotFilm(x, y, z, nx, ny, nz) {
+        const gx = Math.floor(x * projK + shiftX);
+        const gy = Math.floor(y * projK + shiftY);
+        if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) return;
+        const idx = gy * cols + gx;
+        if (z <= filmDepth[idx]) return;
+
+        if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+        filmDepth[idx] = z;
+
+        const facing = Math.abs(nx * LIGHT_DIR[0] + ny * LIGHT_DIR[1] + nz * LIGHT_DIR[2]);
+        const shine = clamp(nx * HALF_DIR[0] + ny * HALF_DIR[1] + nz * HALF_DIR[2], 0, 1);
+        const spec = Math.pow(shine, 22);
+        const edge = Math.pow(1 - clamp(nz, 0, 1), 2);
+        const diff = 0.20 + 0.28 * facing + 0.30 * Math.pow(shine, 4);
+
+        filmR[idx] = PAL.film[0] * diff + PAL.filmShine[0] * (1.10 * spec + 0.55 * edge);
+        filmG[idx] = PAL.film[1] * diff + PAL.filmShine[1] * (1.10 * spec + 0.55 * edge);
+        filmB[idx] = PAL.film[2] * diff + PAL.filmShine[2] * (1.10 * spec + 0.55 * edge);
+        filmA[idx] = clamp(0.26 + 0.34 * edge + 0.38 * spec, 0, 0.85);
+      }
+
+      function drawTube(pts, radius, colorFn, kind, gloss, swayFn) {
+        const ringSteps = Math.max(4, Math.ceil(radius * projK * 3.2));
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const prev = pts[Math.max(0, i - 1)];
+          const next = pts[Math.min(pts.length - 1, i + 1)];
+          const along = norm3([next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]]);
+          const side = norm3(cross3(along, [0, 0, 1]));
+          let front = cross3(side, along);
+          if (front[2] < 0) front = [-front[0], -front[1], -front[2]];
+
+          const t = i / (pts.length - 1);
+          const col = colorFn(t);
+          const sw = swayFn ? swayFn(p[1]) : 0;
+
+          for (let j = 0; j <= ringSteps; j++) {
+            const v = -1 + (2 * j) / ringSteps;
+            const w = Math.sqrt(Math.max(0, 1 - v * v));
+            const nx = side[0] * v + front[0] * w;
+            const ny = side[1] * v + front[1] * w;
+            const nz = side[2] * v + front[2] * w;
+            plotBase(
+              p[0] + nx * radius, p[1] + ny * radius, p[2] + nz * radius,
+              nx, ny, nz, col[0], col[1], col[2], kind, gloss, 0, sw
+            );
+          }
+        }
+      }
+
+      function addDaisy(center, tipDir, rng) {
+        const face = norm3([
+          tipDir[0] * 0.55 + randNorm(rng, 0.12),
+          tipDir[1] * 0.55 - 0.25 + randNorm(rng, 0.12),
+          tipDir[2] * 0.55 + 0.85 + randNorm(rng, 0.12),
+        ]);
+        const [right, fwd, up] = basisFromUp(face);
+        const scale = randRange(rng, 0.85, 1.20);
+        const sw = smoothstep(640, 330, center[1]);
+
+        // 1. Golden domed center
+        const discR = 8.5 * scale;
+        const nDisc = 75;
+        for (let i = 0; i < nDisc; i++) {
+          const rf = Math.sqrt((i + 0.5) / nDisc);
+          const ang = i * GOLDEN;
+          const r = discR * rf;
+          const h = 4.2 * scale * Math.sqrt(Math.max(0, 1 - rf * rf));
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const rx = ca * right[0] + sa * fwd[0];
+          const ry = ca * right[1] + sa * fwd[1];
+          const rz = ca * right[2] + sa * fwd[2];
+          const n = norm3([rf * rx + 1.2 * up[0], rf * ry + 1.2 * up[1], rf * rz + 1.2 * up[2]]);
+          const col = mix3(PAL.daisyCenterBright, PAL.daisyCenterDeep, Math.pow(rf, 1.3));
+          plotBase(
+            center[0] + r * rx + h * up[0],
+            center[1] + r * ry + h * up[1],
+            center[2] + r * rz + h * up[2],
+            n[0], n[1], n[2], col[0], col[1], col[2], M.DAISY, 0.15, 0.08, sw
+          );
+        }
+
+        // 2. 16 elongated creamy white petals
+        const nPetals = 16;
+        const pLen = 23 * scale;
+        const pWid = 4.8 * scale;
+        const baseAng = rng() * TAU;
+        const nu = 10, nv = 4;
+
+        for (let k = 0; k < nPetals; k++) {
+          const a = baseAng + (TAU * k) / nPetals + randNorm(rng, 0.05);
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const rad = [ca * right[0] + sa * fwd[0], ca * right[1] + sa * fwd[1], ca * right[2] + sa * fwd[2]];
+          const tan = [-sa * right[0] + ca * fwd[0], -sa * right[1] + ca * fwd[1], -sa * right[2] + ca * fwd[2]];
+
+          for (let iu = 0; iu <= nu; iu++) {
+            const u = iu / nu;
+            const prof = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.72)), 0.65);
+            const droop = (2.5 * u - 5.5 * Math.pow(u, 2.2)) * scale;
+            const col = mix3(PAL.daisyBase, PAL.daisyPetal, smoothstep(0, 0.35, u));
+            for (let iv = 0; iv <= nv; iv++) {
+              const v = -1 + (2 * iv) / nv;
+              const cup = 0.8 * scale * v * v * prof;
+              const rDist = discR * 0.72 + u * pLen;
+              const tDist = v * 0.5 * pWid * prof;
+              const hDist = droop + cup;
+              const n = norm3([up[0] + 0.25 * u * rad[0], up[1] + 0.25 * u * rad[1], up[2] + 0.25 * u * rad[2]]);
+              plotBase(
+                center[0] + rDist * rad[0] + tDist * tan[0] + hDist * up[0],
+                center[1] + rDist * rad[1] + tDist * tan[1] + hDist * up[1],
+                center[2] + rDist * rad[2] + tDist * tan[2] + hDist * up[2],
+                n[0], n[1], n[2], col[0], col[1], col[2], M.DAISY, 0.22, 0.08, sw
+              );
+            }
+          }
+        }
+      }
+
+      function addLily(center, tipDir, rng) {
+        const face = norm3([
+          tipDir[0] * 0.60 + randNorm(rng, 0.14),
+          tipDir[1] * 0.60 - 0.20 + randNorm(rng, 0.14),
+          tipDir[2] * 0.60 + 0.80 + randNorm(rng, 0.14),
+        ]);
+        const [right, fwd, up] = basisFromUp(face);
+        const scale = randRange(rng, 0.90, 1.18);
+        const baseAng = rng() * TAU;
+        const pLen = 46 * scale;
+        const pWid = 17.5 * scale;
+        const sw = smoothstep(640, 330, center[1]);
+        const nu = 15, nv = 8;
+
+        for (let k = 0; k < 6; k++) {
+          const outer = k % 2 === 1;
+          const a = baseAng + (TAU * k) / 6 + randNorm(rng, 0.04);
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const rad = [ca * right[0] + sa * fwd[0], ca * right[1] + sa * fwd[1], ca * right[2] + sa * fwd[2]];
+          const tan = [-sa * right[0] + ca * fwd[0], -sa * right[1] + ca * fwd[1], -sa * right[2] + ca * fwd[2]];
+
+          for (let iu = 0; iu <= nu; iu++) {
+            const u = iu / nu;
+            const wProf = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.78)), 0.85);
+            const flare = (0.35 * u + 0.95 * Math.pow(u, 1.55)) * pLen * (outer ? 1.04 : 0.96);
+            const lift = (0.95 * u - 0.58 * Math.pow(u, 2.3)) * pLen * (outer ? 0.95 : 1.05);
+
+            for (let iv = 0; iv <= nv; iv++) {
+              const v = -1 + (2 * iv) / nv;
+              const cup = 3.2 * scale * (1 - v * v) * wProf;
+              const tDist = v * 0.5 * pWid * wProf;
+              const hDist = lift - cup;
+
+              let col = mix3(PAL.lilyThroat, PAL.lilyWhite, smoothstep(0, 0.24, u));
+              const blush = smoothstep(0.15, 0.72, u) * (1 - 0.55 * smoothstep(0.78, 1.0, u)) * (1 - 0.65 * Math.abs(v));
+              col = mix3(col, PAL.lilyBlush, 0.72 * blush);
+
+              const n = norm3([
+                up[0] * (1 - 0.4 * u) + rad[0] * (0.45 * u - 0.25) - tan[0] * v * 0.3,
+                up[1] * (1 - 0.4 * u) + rad[1] * (0.45 * u - 0.25) - tan[1] * v * 0.3,
+                up[2] * (1 - 0.4 * u) + rad[2] * (0.45 * u - 0.25) - tan[2] * v * 0.3,
+              ]);
+
+              plotBase(
+                center[0] + flare * rad[0] + tDist * tan[0] + hDist * up[0],
+                center[1] + flare * rad[1] + tDist * tan[1] + hDist * up[1],
+                center[2] + flare * rad[2] + tDist * tan[2] + hDist * up[2],
+                n[0], n[1], n[2], col[0], col[1], col[2], M.LILY, 0.30, 0.12, sw
+              );
+            }
+          }
+        }
+
+        // 6 Stamens with orange-brown anthers
+        for (let k = 0; k < 6; k++) {
+          const a = baseAng + (TAU * (k + 0.5)) / 6;
+          const rad = [Math.cos(a) * right[0] + Math.sin(a) * fwd[0], Math.cos(a) * right[1] + Math.sin(a) * fwd[1], Math.cos(a) * right[2] + Math.sin(a) * fwd[2]];
+          const pts = [];
+          for (let s = 0; s <= 7; s++) {
+            const t = s / 7;
+            pts.push([
+              center[0] + 26 * scale * t * up[0] + 8 * scale * Math.pow(t, 1.4) * rad[0],
+              center[1] + 26 * scale * t * up[1] + 8 * scale * Math.pow(t, 1.4) * rad[1],
+              center[2] + 26 * scale * t * up[2] + 8 * scale * Math.pow(t, 1.4) * rad[2],
+            ]);
+          }
+          drawTube(pts, 1.05 * scale, (t) => mix3(PAL.lilyThroat, PAL.lilyAnther, smoothstep(0.65, 0.95, t)), M.LILY, 0.20, () => sw);
+        }
+      }
+
+      function addHydrangea(center, tipDir, rng) {
+        const face = norm3([tipDir[0] * 0.5, tipDir[1] * 0.5 - 0.3, tipDir[2] * 0.5 + 0.8]);
+        const [right, fwd, up] = basisFromUp(face);
+        const clusterR = randRange(rng, 30, 38);
+        const baseCol = PAL.hydrangea[Math.floor(rng() * PAL.hydrangea.length)];
+        const altCol = PAL.hydrangea[Math.floor(rng() * PAL.hydrangea.length)];
+        const sw = smoothstep(640, 330, center[1]);
+        const nFlorets = 44;
+
+        for (let i = 0; i < nFlorets; i++) {
+          const zL = 1 - 1.35 * ((i + 0.5) / nFlorets);
+          const ring = Math.sqrt(Math.max(0, 1 - zL * zL));
+          const phi = i * GOLDEN;
+          const cP = Math.cos(phi), sP = Math.sin(phi);
+          const lDir = norm3([
+            ring * (cP * right[0] + sP * fwd[0]) + zL * up[0],
+            ring * (cP * right[1] + sP * fwd[1]) + zL * up[1],
+            ring * (cP * right[2] + sP * fwd[2]) + zL * up[2],
+          ]);
+          const rJit = clusterR * randRange(rng, 0.86, 1.06);
+          const fPos = [center[0] + lDir[0] * rJit, center[1] + lDir[1] * rJit, center[2] + lDir[2] * rJit];
+          const [fr, ff, fu] = basisFromUp(lDir);
+          const fScale = randRange(rng, 7.2, 9.8);
+          const fRot = rng() * TAU;
+          const fTint = randRange(rng, 0.85, 1.12);
+          const fColRaw = mix3(baseCol, altCol, randRange(rng, 0, 0.75));
+          const fCol = [fColRaw[0] * fTint, fColRaw[1] * fTint, fColRaw[2] * fTint];
+
+          for (let k = 0; k < 4; k++) {
+            const a = fRot + Math.PI * 0.5 * k;
+            const ca = Math.cos(a), sa = Math.sin(a);
+            const rad = [ca * fr[0] + sa * ff[0], ca * fr[1] + sa * ff[1], ca * fr[2] + sa * ff[2]];
+            const tan = [-sa * fr[0] + ca * ff[0], -sa * fr[1] + ca * ff[1], -sa * fr[2] + ca * ff[2]];
+
+            for (let iu = 1; iu <= 4; iu++) {
+              const u = iu / 4;
+              const wp = Math.pow(Math.sin(Math.PI * u), 0.55);
+              for (let iv = -2; iv <= 2; iv++) {
+                const v = iv / 2;
+                const rD = u * fScale;
+                const tD = v * 0.55 * fScale * wp;
+                const hD = 1.2 * (1 - u * u);
+                plotBase(
+                  fPos[0] + rD * rad[0] + tD * tan[0] + hD * fu[0],
+                  fPos[1] + rD * rad[1] + tD * tan[1] + hD * fu[1],
+                  fPos[2] + rD * rad[2] + tD * tan[2] + hD * fu[2],
+                  fu[0], fu[1], fu[2], fCol[0], fCol[1], fCol[2], M.HYDRANGEA, 0.20, 0.09, sw
+                );
+              }
+            }
+          }
+        }
+      }
+
+      function applyAmbientOcclusion() {
+        // Fast separable box blur on depth buffer to darken crevices
+        const rad = Math.max(1, Math.round(2.5));
+        const blur = new Float32Array(cols * rows);
+        const tmp = new Float32Array(cols * rows);
+
+        // Horizontal pass
+        for (let y = 0; y < rows; y++) {
+          const rowOff = y * cols;
+          for (let x = 0; x < cols; x++) {
+            let sum = 0, cnt = 0;
+            for (let k = -rad; k <= rad; k++) {
+              const nx = x + k;
+              if (nx >= 0 && nx < cols) {
+                sum += baseDepth[rowOff + nx];
+                cnt++;
+              }
+            }
+            tmp[rowOff + x] = sum / cnt;
+          }
+        }
+        // Vertical pass
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            let sum = 0, cnt = 0;
+            for (let k = -rad; k <= rad; k++) {
+              const ny = y + k;
+              if (ny >= 0 && ny < rows) {
+                sum += tmp[ny * cols + x];
+                cnt++;
+              }
+            }
+            blur[y * cols + x] = sum / cnt;
+          }
+        }
+
+        for (let i = 0; i < cols * rows; i++) {
+          if (baseKind[i] === M.NONE) continue;
+          const occ = smoothstep(0, 42, blur[i] - baseDepth[i]);
+          const factor = 1 - 0.58 * occ;
+          baseR[i] *= factor;
+          baseG[i] *= factor;
+          baseB[i] *= factor;
+        }
+      }
+
+      function buildScene(seed) {
+        const rng = mulberry32(seed);
+        const total = cols * rows;
+
+        baseR = new Float32Array(total);
+        baseG = new Float32Array(total);
+        baseB = new Float32Array(total);
+        baseDepth = new Float32Array(total).fill(-260);
+        baseKind = new Uint8Array(total);
+        baseSway = new Float32Array(total);
+
+        filmR = new Float32Array(total);
+        filmG = new Float32Array(total);
+        filmB = new Float32Array(total);
+        filmA = new Float32Array(total);
+        filmDepth = new Float32Array(total).fill(-260);
+
+        frameR = new Float32Array(total);
+        frameG = new Float32Array(total);
+        frameB = new Float32Array(total);
+        frameKind = new Uint8Array(total);
+
+        bloomCenters = [];
+        filmPoints = [];
+
+        // 1. Stems & Flower Anchors
+        const types = [
+          ...Array(N_HYDRANGEA).fill('hydrangea'),
+          ...Array(N_LILY).fill('lily'),
+          ...Array(N_DAISY).fill('daisy'),
+        ];
+        for (let i = types.length - 1; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          [types[i], types[j]] = [types[j], types[i]];
+        }
+
+        const lengthRanges = { hydrangea: [0.42, 0.68], lily: [0.72, 1.04], daisy: [0.58, 1.08] };
+        const anchors = [];
+
+        for (let i = 0; i < TOTAL_STEMS; i++) {
+          const ftype = types[i];
+          const order = (i + 0.5) / TOTAL_STEMS;
+          const th = 0.94 * Math.sqrt(order) * randRange(rng, 0.92, 1.05);
+          const ph = i * GOLDEN + randNorm(rng, 0.14);
+          const side = [Math.cos(ph), Math.sin(ph) * DEPTH_WAY[1], Math.sin(ph) * DEPTH_WAY[2]];
+          const share = Math.sin(th) / Math.sin(0.94);
+
+          const knotPt = [KNOT[0] + randNorm(rng, 3.5), KNOT[1], KNOT[2] + randNorm(rng, 3.5)];
+          const rCone = coneRadius(ph) * 0.78 * share;
+          const rim = [
+            KNOT[0] + AXIS[0] * CONE_H * 1.02 + side[0] * rCone,
+            KNOT[1] + AXIS[1] * CONE_H * 1.02 + side[1] * rCone,
+            KNOT[2] + AXIS[2] * CONE_H * 1.02 + side[2] * rCone,
+          ];
+          const lean = th * 0.92 * (1 - 0.42 * Math.sin(ph) ** 2);
+          const out = [Math.sin(lean) * Math.cos(ph), -Math.cos(lean), 0.65 * Math.sin(lean) * Math.sin(ph)];
+          const [lo, hi] = lengthRanges[ftype];
+          const len = 210 * (1 - 0.38 * Math.sin(lean) ** 2) * randRange(rng, lo, hi);
+          const tip = [rim[0] + out[0] * len, rim[1] + out[1] * len, rim[2] + out[2] * len];
+          const bend = [rim[0] + out[0] * len * 0.5, rim[1] + out[1] * len * 0.5 - 12 * Math.sin(lean) ** 2, rim[2] + out[2] * len * 0.5];
+          const distKR = Math.hypot(rim[0] - knotPt[0], rim[1] - knotPt[1], rim[2] - knotPt[2]);
+          const mid = [
+            0.5 * (knotPt[0] + rim[0]) - side[0] * 0.12 * distKR * share,
+            0.5 * (knotPt[1] + rim[1]) - side[1] * 0.12 * distKR * share,
+            0.5 * (knotPt[2] + rim[2]) - side[2] * 0.12 * distKR * share,
+          ];
+          const foot = [
+            KNOT[0] + 0.10 * (tip[0] - KNOT[0]) + randNorm(rng, 5),
+            KNOT[1] + randRange(rng, 172, 204),
+            -0.12 * tip[2] + randNorm(rng, 5),
+          ];
+          const low = [0.5 * (knotPt[0] + foot[0]), 0.5 * (knotPt[1] + foot[1]), 0.5 * (knotPt[2] + foot[2])];
+
+          const ctrl = [foot, low, knotPt, mid, rim, bend, tip];
+          const samples = 44;
+          const pts = [];
+          for (let s = 0; s <= samples; s++) pts.push(catmullRom(ctrl, s / samples));
+
+          const tipDir = norm3([
+            pts[samples][0] - pts[samples - 3][0],
+            pts[samples][1] - pts[samples - 3][1],
+            pts[samples][2] - pts[samples - 3][2],
+          ]);
+          anchors.push({ pos: pts[samples], dir: tipDir, type: ftype });
+          bloomCenters.push(pts[samples]);
+
+          const sRad = 1.9 * (ftype === 'lily' ? 1.25 : ftype === 'hydrangea' ? 1.15 : 0.90);
+          drawTube(
+            pts,
+            sRad,
+            (t) => {
+              let c = mix3(PAL.foot, PAL.stem, smoothstep(0.18, 0.38, t));
+              c = mix3(c, PAL.stemHead, smoothstep(0.78, 1.0, t));
+              const inside = smoothstep(0.32, 0.48, t) * (1 - smoothstep(0.68, 0.85, t));
+              const mul = 1 - 0.50 * inside;
+              return [c[0] * mul, c[1] * mul, c[2] * mul];
+            },
+            M.STEM,
+            0.15,
+            (y) => smoothstep(640, 330, y)
+          );
+        }
+
+        // 2. Flowers (Hydrangea, Lily, Daisy)
+        for (const a of anchors) {
+          if (a.type === 'daisy') addDaisy(a.pos, a.dir, rng);
+          else if (a.type === 'lily') addLily(a.pos, a.dir, rng);
+          else addHydrangea(a.pos, a.dir, rng);
+        }
+
+        // 3. Twine Coils, Bow & Tails
+        const twinePieces = [];
+        const helix = [];
+        const hSteps = 90;
+        for (let i = 0; i <= hSteps; i++) {
+          const turn = (TAU * 4 * i) / hSteps;
+          const off = 14 * (i / hSteps - 0.5);
+          const ca = Math.cos(turn), sa = Math.sin(turn);
+          const r = CONE_R0 + 2.2;
+          helix.push([
+            KNOT[0] + AXIS[0] * off + r * ca,
+            KNOT[1] + AXIS[1] * off + r * sa * DEPTH_WAY[1],
+            KNOT[2] + AXIS[2] * off + r * sa * DEPTH_WAY[2],
+          ]);
+        }
+        twinePieces.push(helix);
+
+        const tie = [KNOT[0] + 10, KNOT[1] + 4, KNOT[2] + CONE_R0 + 5];
+        const bowAndTails = [
+          [[0,0,0], [-12,-14,4], [-28,-12,6], [-27,2,6], [-12,5,3], [0,0,0]],
+          [[0,0,0], [10,-12,4], [24,-10,4], [24,3,3], [10,4,2], [0,0,0]],
+          [[0,0,0], [4,14,2], [12,30,2], [18,42,2]],
+          [[0,0,0], [22,26,0], [60,78,-4], [120,140,-8], [200,186,-10], [262,196,-12]],
+        ];
+        for (const shape of bowAndTails) {
+          const ctrl = shape.map((p) => [tie[0] + p[0], tie[1] + p[1], tie[2] + p[2]]);
+          const pts = [];
+          for (let s = 0; s <= 28; s++) pts.push(catmullRom(ctrl, s / 28));
+          twinePieces.push(pts);
+        }
+        for (const piece of twinePieces) {
+          drawTube(
+            piece,
+            1.8,
+            (t) => {
+              const sh = 0.84 + 0.16 * Math.sin(t * 36);
+              return [PAL.twine[0] * sh, PAL.twine[1] * sh, PAL.twine[2] * sh];
+            },
+            M.TWINE,
+            0.20,
+            () => 0
+          );
+        }
+
+        // 4. Hanging Paper Tag ("bloomwithgrace")
+        const tagHook = [tie[0] + 18, tie[1] + 42, tie[2] + 2];
+        const tagW = 42, tagH = 104, tagAng = 0.3845;
+        const cT = Math.cos(tagAng), sT = Math.sin(tagAng);
+        const nuT = 20, nvT = 44;
+        for (let iv = 0; iv <= nvT; iv++) {
+          const v = (tagH * iv) / nvT;
+          const w = v - 9;
+          for (let iu = 0; iu <= nuT; iu++) {
+            const u = -tagW / 2 + (tagW * iu) / nuT;
+            if (Math.abs(u) - (tagW / 2 - 9) > v) continue; // chamfered corners
+            if (u * u + w * w <= 10.2) continue; // string hole
+            const px = tagHook[0] + u * cT + w * sT;
+            const py = tagHook[1] - u * sT + w * cT;
+            const pz = tagHook[2] + 0.18 * u + 2.5 * Math.sin((Math.PI * v) / tagH);
+            const border = 1 - 0.22 * smoothstep(tagW / 2 - 3, tagW / 2, Math.abs(u)) - 0.22 * smoothstep(tagH - 3, tagH, v);
+            plotBase(px, py, pz, -0.18, 0, 0.98, PAL.tag[0] * border, PAL.tag[1] * border, PAL.tag[2] * border, M.TAG, 0.30, 0, 0);
+          }
+        }
+
+        // Ambient occlusion on base geometry
+        applyAmbientOcclusion();
+
+        // 5. Translucent Cellophane Cone Wrap
+        const fCols = 170, fRows = 120;
+        const creases = Array.from({ length: 12 }, () => ({
+          folds: Math.floor(randRange(rng, 4, 15)),
+          slope: randRange(rng, -2.5, 2.5),
+          off: rng(),
+          size: randRange(rng, 0.5, 1.0),
+        }));
+        const rimCorners = Array.from({ length: 6 }, (_, i) => (TAU * (i + randRange(rng, -0.2, 0.2))) / 6);
+        const rimHeights = Array.from({ length: 6 }, () => randRange(rng, 0.55, 1.0));
+
+        const epsA = TAU / fCols;
+        const epsU = (1 + SKIRT) / fRows;
+
+        for (let r = 0; r <= fRows; r++) {
+          const u = -SKIRT + (1 + SKIRT) * (r / fRows);
+          for (let c = 0; c < fCols; c++) {
+            const ang = (TAU * c) / fCols;
+            // Faceted rim & skirt cutout
+            let pointy = 0, bot = 0;
+            for (let k = 0; k < 6; k++) {
+              const gap = Math.abs(((ang - rimCorners[k] + Math.PI) % TAU + TAU) % TAU - Math.PI);
+              pointy = Math.max(pointy, rimHeights[k] * Math.pow(clamp(1 - gap / (TAU / 6), 0, 1), 1.4));
+              const gapB = Math.abs(((ang - rimCorners[(k + 2) % 6] - 0.5 + Math.PI) % TAU + TAU) % TAU - Math.PI);
+              bot = Math.max(bot, rimHeights[k] * clamp(1 - gapB / (TAU / 6), 0, 1));
+            }
+            if (u > 1 - 0.30 * (1 - pointy) || u < -SKIRT * (1 - 0.60 * (1 - bot))) continue;
+
+            const evalRadius = (uu, aa) => {
+              const rimR = coneRadius(aa);
+              const baseR = uu >= 0
+                ? CONE_R0 + (rimR - CONE_R0) * Math.pow(Math.max(uu, 0), 0.85)
+                : CONE_R0 * (1 + 1.5 * Math.max(-uu, 0) / SKIRT);
+              let cr = 0;
+              for (const f of creases) {
+                cr += f.size * (triangleWave((f.folds * aa) / TAU + f.slope * uu + f.off) - 0.5);
+              }
+              return baseR * (1 + 0.09 * cr * clamp(Math.abs(uu) * 5, 0, 1));
+            };
+
+            const p0 = conePoint(u, ang, evalRadius(u, ang));
+            const pU = conePoint(u + epsU, ang, evalRadius(u + epsU, ang));
+            const pA = conePoint(u, ang + epsA, evalRadius(u, ang + epsA));
+            const n = norm3(cross3(
+              [pU[0] - p0[0], pU[1] - p0[1], pU[2] - p0[2]],
+              [pA[0] - p0[0], pA[1] - p0[1], pA[2] - p0[2]]
+            ));
+            plotFilm(p0[0], p0[1], p0[2], n[0], n[1], n[2]);
+            if (rng() < 0.008) filmPoints.push(p0);
+          }
+        }
+
+        // 6. Initialize Stars, Scent Particles & Sparkles
+        stars = Array.from({ length: 130 }, () => ({
+          x: randRange(rng, -240, FRAME_W + 240),
+          y: randRange(rng, -100, 1520),
+          size: randRange(rng, 0.55, 1.25),
+          base: Math.pow(randRange(rng, 0.3, 1.0), 2) * 0.48,
+          rate: randRange(rng, 0.6, 2.2),
+          phase: rng() * TAU,
+        }));
+
+        scentParticles = Array.from({ length: 85 }, () => {
+          const anchor = bloomCenters[Math.floor(rng() * bloomCenters.length)];
+          return {
+            ox: anchor[0] + randNorm(rng, 18),
+            oy: anchor[1] + randNorm(rng, 14),
+            rise: randRange(rng, 130, 280),
+            drift: randRange(rng, -30, 30),
+            curl: randRange(rng, 8, 22),
+            speed: randRange(rng, 0.08, 0.16),
+            phase: rng(),
+            size: randRange(rng, 1.0, 2.3),
+          };
+        });
+
+        sparkles = Array.from({ length: 32 }, (_, idx) => {
+          const onFilm = idx % 4 === 3 && filmPoints.length > 0;
+          const pt = onFilm
+            ? filmPoints[Math.floor(rng() * filmPoints.length)]
+            : bloomCenters[Math.floor(rng() * bloomCenters.length)];
+          return {
+            x: pt[0] + (onFilm ? 0 : randNorm(rng, 16)),
+            y: pt[1] + (onFilm ? 0 : randNorm(rng, 16)),
+            reach: randRange(rng, 1.8, 4.2),
+            rate: randRange(rng, 0.7, 1.8),
+            phase: rng() * TAU,
+            onFilm,
+          };
+        });
+      }
+
+      // =========================================================================
+      // 5. REAL-TIME ANIMATION FRAME COMPOSITOR
+      // =========================================================================
+      function renderFrame(t) {
+        const total = cols * rows;
+        frameR.fill(0);
+        frameG.fill(0);
+        frameB.fill(0);
+        frameKind.fill(M.NONE);
+
+        // Decay interactive breeze gust
+        gustStrength *= 0.94;
+        const swayAmp = (1.6 + gustStrength * 2.8);
+
+        // 1. Drifting Atmospheric Mist (behind bouquet)
+        const mistT = t * 0.25;
+        for (let gy = 0; gy < rows; gy++) {
+          const wy = (gy - shiftY) / projK;
+          for (let gx = 0; gx < cols; gx++) {
+            const wx = (gx - shiftX) / projK;
+            // Two soft elliptical mist clouds
+            const d1 = Math.max(0, Math.hypot(wx - 360, (wy - 430) * 1.25) - 240);
+            const d2 = Math.max(0, Math.hypot(wx - 356, (wy - 780) * 0.85) - 160);
+            const aura = Math.exp(-(d1 * d1) / 28000) + 0.55 * Math.exp(-(d2 * d2) / 22000);
+            if (aura < 0.04) continue;
+
+            const u = wx * 0.0065;
+            const v = wy * 0.0065;
+            const wave1 = 0.5 + 0.5 * Math.sin(u * 4.2 + Math.cos(v * 3.1 + mistT) - mistT * 0.8);
+            const wave2 = Math.pow(0.5 + 0.5 * Math.cos(v * 5.5 - u * 2.8 + mistT * 1.3), 4);
+            const strength = 0.42 * Math.pow(aura, 1.5) * (0.14 + 0.52 * wave1 * wave1 + 0.38 * wave2 * wave1);
+            const blend = 0.5 + 0.5 * Math.sin(u * 2.5 + v * 1.8 + 1.2);
+            const mc = mix3(PAL.smokeBlue, PAL.smokeRose, blend);
+
+            const idx = gy * cols + gx;
+            frameR[idx] = mc[0] * strength + 0.08 * aura * aura * PAL.halo[0];
+            frameG[idx] = mc[1] * strength + 0.08 * aura * aura * PAL.halo[1];
+            frameB[idx] = mc[2] * strength + 0.08 * aura * aura * PAL.halo[2];
+            if (strength > 0.025) frameKind[idx] = M.SMOKE;
+          }
+        }
+
+        // 2. Twinkling Background Stars
+        for (const st of stars) {
+          const gx = Math.round(st.x * projK + shiftX);
+          const gy = Math.round(st.y * projK + shiftY);
+          if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) continue;
+          const idx = gy * cols + gx;
+          const lum = st.base * (0.52 + 0.48 * Math.sin(t * st.rate + st.phase));
+          if (lum > 0.04) {
+            frameR[idx] += lum * PAL.star[0];
+            frameG[idx] += lum * PAL.star[1];
+            frameB[idx] += lum * PAL.star[2];
+            if (lum > 0.14) frameKind[idx] = M.STAR;
+          }
+        }
+
+        // 3. Bouquet Base with Real-Time Wind Sway
+        for (let gy = 0; gy < rows; gy++) {
+          const rowOff = gy * cols;
+          for (let gx = 0; gx < cols; gx++) {
+            const idx = rowOff + gx;
+            const k = baseKind[idx];
+            if (k === M.NONE) continue;
+
+            const sw = baseSway[idx];
+            let dstX = gx;
+            let dstY = gy;
+            if (sw > 0.001) {
+              const bend = t * 1.35 + gustPhase - gx * 0.035;
+              const dx = swayAmp * sw * (Math.sin(bend) + 0.3 * Math.sin(2 * bend + 1.2));
+              dstX = Math.round(gx + dx);
+              dstY = Math.round(gy + 0.18 * Math.abs(dx) * sw);
+            }
+            if (dstX < 0 || dstX >= cols || dstY < 0 || dstY >= rows) continue;
+            const dIdx = dstY * cols + dstX;
+            frameR[dIdx] = baseR[idx];
+            frameG[dIdx] = baseG[idx];
+            frameB[dIdx] = baseB[idx];
+            frameKind[dIdx] = k;
+          }
+        }
+
+        // 4. Translucent Cellophane Wrap Overlay
+        for (let i = 0; i < total; i++) {
+          const a = filmA[i];
+          if (a <= 0.001) continue;
+          if (filmDepth[i] <= baseDepth[i] && baseKind[i] !== M.NONE) continue;
+          const inv = 1 - a;
+          const br = frameR[i], bg = frameG[i], bb = frameB[i];
+          frameR[i] = br * inv + filmR[i];
+          frameG[i] = bg * inv + filmG[i];
+          frameB[i] = bb * inv + filmB[i];
+          if (frameKind[i] <= M.SMOKE || (filmR[i] + filmG[i] + filmB[i]) > (br + bg + bb) * inv) {
+            frameKind[i] = M.WRAP;
+          }
+        }
+
+        // 5. Rising Glowing Scent Particles
+        let scentSum = 0;
+        for (const p of scentParticles) {
+          const climb = (p.phase + t * p.speed) % 1;
+          const lum = 1.35 * Math.pow(Math.sin(Math.PI * climb), 1.4) * (0.6 + 0.4 * Math.sin(TAU * (3 * climb + p.phase)));
+          scentSum += lum;
+          if (lum < 0.08) continue;
+
+          const wx = p.ox + p.drift * climb + p.curl * climb * Math.sin(TAU * (1.4 * climb + p.phase));
+          const wy = p.oy - p.rise * climb;
+          const gx = Math.round(wx * projK + shiftX);
+          const gy = Math.round(wy * projK + shiftY);
+          if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) continue;
+          const idx = gy * cols + gx;
+          frameR[idx] += lum * PAL.scent[0];
+          frameG[idx] += lum * PAL.scent[1];
+          frameB[idx] += lum * PAL.scent[2];
+          if (lum > 0.25) frameKind[idx] = M.SCENT;
+        }
+
+        // 6. Pulsing 4-Pointed Star Sparkles
+        const drawSparkle = (gx, gy, reach, glow) => {
+          const arm = Math.ceil(reach * (0.5 + 0.5 * glow));
+          for (let dy = -arm; dy <= arm; dy++) {
+            const ny = gy + dy;
+            if (ny < 0 || ny >= rows) continue;
+            for (let dx = -arm; dx <= arm; dx++) {
+              const nx = gx + dx;
+              if (nx < 0 || nx >= cols) continue;
+              if (dx !== 0 && dy !== 0 && Math.abs(dx) + Math.abs(dy) > 2) continue;
+              const d = Math.hypot(dx, dy);
+              const s = glow * 2.1 * Math.exp(-(d * d) / (reach * 0.9));
+              if (s < 0.08) continue;
+              const idx = ny * cols + nx;
+              frameR[idx] += s * PAL.sparkle[0];
+              frameG[idx] += s * PAL.sparkle[1];
+              frameB[idx] += s * PAL.sparkle[2];
+              if (s > 0.35) frameKind[idx] = M.SPARK;
+            }
+          }
+        };
+
+        for (const sp of sparkles) {
+          const glow = Math.pow(0.5 + 0.5 * Math.cos(t * sp.rate * 2.2 + sp.phase), 6);
+          if (glow < 0.05) continue;
+          const sw = sp.onFilm ? 0 : smoothstep(640, 330, sp.y);
+          const gx0 = sp.x * projK + shiftX;
+          const bend = t * 1.35 + gustPhase - gx0 * 0.035;
+          const dx = swayAmp * sw * Math.sin(bend);
+          drawSparkle(Math.round(gx0 + dx), Math.round(sp.y * projK + shiftY), sp.reach, glow);
+        }
+
+        // 7. Interactive Touch Burst Sparkles
+        for (let i = touchBursts.length - 1; i >= 0; i--) {
+          const b = touchBursts[i];
+          b.life -= 0.025;
+          if (b.life <= 0) {
+            touchBursts.splice(i, 1);
+            continue;
+          }
+          b.gx += b.vx;
+          b.gy += b.vy;
+          b.vy -= 0.02;
+          drawSparkle(Math.round(b.gx), Math.round(b.gy), b.reach, b.life);
+        }
+
+        // 8. Draw ASCII Characters onto Offscreen Canvas
+        asciiCtx.fillStyle = '#000000';
+        asciiCtx.fillRect(0, 0, W, H);
+        asciiCtx.font = `bold ${fontSize}px 'JetBrains Mono', 'Consolas', 'Courier New', monospace`;
+        asciiCtx.textBaseline = 'top';
+
+        let letters = 0;
+        const offsetX = (W - cols * cellW) * 0.5;
+        const offsetY = (H - rows * cellH) * 0.5;
+
+        for (let gy = 0; gy < rows; gy++) {
+          const py = offsetY + gy * cellH;
+          const rowOff = gy * cols;
+          for (let gx = 0; gx < cols; gx++) {
+            const idx = rowOff + gx;
+            const r0 = frameR[idx], g0 = frameG[idx], b0 = frameB[idx];
+            const peak = Math.max(r0, g0, b0);
+            if (peak < 0.032) continue;
+
+            // Tone mapping & vividness
+            const gray = 0.30 * r0 + 0.59 * g0 + 0.11 * b0;
+            let r = Math.max(0, gray + (r0 - gray) * 1.12) * 1.25;
+            let g = Math.max(0, gray + (g0 - gray) * 1.12) * 1.25;
+            let b = Math.max(0, gray + (b0 - gray) * 1.12) * 1.25;
+            const p2 = Math.max(r, g, b, 1e-5);
+            const shown = p2 > 0.75 ? 1 - 0.25 * Math.exp(-(p2 - 0.75) / 0.25) : p2;
+            const s = shown / p2;
+            const R = Math.min(255, Math.round(r * s * 255));
+            const G = Math.min(255, Math.round(g * s * 255));
+            const B = Math.min(255, Math.round(b * s * 255));
+
+            const k = frameKind[idx] || M.SMOKE;
+            const word = WORDS[k] || '·';
+            const ch = word[(gx + 5 * gy) % word.length];
+            const px = offsetX + gx * cellW;
+
+            // Subtle dark cell fill for density
+            asciiCtx.fillStyle = `rgb(${(R * 0.22) | 0},${(G * 0.22) | 0},${(B * 0.22) | 0})`;
+            asciiCtx.fillRect(px, py, cellW, cellH);
+
+            // Glowing foreground ASCII letter
+            asciiCtx.fillStyle = `rgb(${R},${G},${B})`;
+            asciiCtx.fillText(ch, px, py);
+            letters++;
+          }
+        }
+        activeLetterCount = letters;
+
+        // 9. Composite to Main Canvas + Luminous Bloom Pass
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(asciiCanvas, 0, 0);
+
+        // Downscaled blurred bloom
+        const bw = bloomCanvas.width;
+        const bh = bloomCanvas.height;
+        bloomCtx.clearRect(0, 0, bw, bh);
+        bloomCtx.filter = 'blur(4px) brightness(1.35)';
+        bloomCtx.drawImage(asciiCanvas, 0, 0, bw, bh);
+        bloomCtx.filter = 'none';
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.42;
+        ctx.drawImage(bloomCanvas, 0, 0, W, H);
+        ctx.restore();
+
+        // Update HUD
+        const scentPct = Math.min(100, Math.round((scentSum / (0.42 * scentParticles.length)) * 100));
+        hudStats.textContent = `${TOTAL_STEMS} stems    scent ${scentPct}%`;
+        hudLetters.textContent = `letters ${activeLetterCount.toLocaleString()}`;
+      }
+
+      // =========================================================================
+      // 6. RESIZE, INTERACTION & CONTROLS
+      // =========================================================================
+      function handleResize() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        W = Math.floor(vw * dpr);
+        H = Math.floor(vh * dpr);
+        canvas.width = W;
+        canvas.height = H;
+        asciiCanvas.width = W;
+        asciiCanvas.height = H;
+        bloomCanvas.width = Math.max(64, Math.floor(W / 6));
+        bloomCanvas.height = Math.max(64, Math.floor(H / 6));
+
+        // Adaptive ASCII grid size: crisp on mobile portrait & desktop
+        const targetCols = vw < 520 ? 96 : vw < 900 ? 116 : 132;
+        const viewAspect = vw / vh;
+        const effectiveW = viewAspect > 0.72 ? H * 0.62 : W;
+
+        cellW = Math.max(4.5 * dpr, effectiveW / targetCols);
+        fontSize = Math.max(6, Math.round(cellW * 1.48));
+        cellH = Math.max(5 * dpr, fontSize * 0.90);
+
+        cols = Math.floor(W / cellW);
+        rows = Math.floor(H / cellH);
+
+        // Map world (FRAME_W x ~1280) nicely into grid
+        const fitCols = Math.min(cols, rows * 0.60);
+        projK = fitCols / FRAME_W;
+        shiftX = cols * 0.5 - CAM_CX * projK;
+        shiftY = rows * 0.52 - CAM_CY * projK;
+
+        buildScene(currentSeed);
+        renderFrame(animTime);
+      }
+
+      function triggerInteraction(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const px = (clientX - rect.left) * dpr;
+        const py = (clientY - rect.top) * dpr;
+        const offsetX = (W - cols * cellW) * 0.5;
+        const offsetY = (H - rows * cellH) * 0.5;
+        const gx = (px - offsetX) / cellW;
+        const gy = (py - offsetY) / cellH;
+
+        gustStrength = Math.min(2.2, gustStrength + 1.1);
+        gustPhase += 0.4;
+
+        for (let i = 0; i < 10; i++) {
+          const ang = (TAU * i) / 10 + Math.random() * 0.5;
+          const spd = 0.25 + Math.random() * 0.65;
+          touchBursts.push({
+            gx,
+            gy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 0.2,
+            reach: 2.2 + Math.random() * 2.2,
+            life: 1.0,
+          });
+        }
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        triggerInteraction(e.clientX, e.clientY);
+      });
+
+      // Play / Pause
+      const btnPlay = document.getElementById('btn-play');
+      const iconPlay = document.getElementById('icon-play');
+      const iconPause = document.getElementById('icon-pause');
+      btnPlay.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isPlaying = !isPlaying;
+        iconPlay.classList.toggle('hidden', isPlaying);
+        iconPause.classList.toggle('hidden', !isPlaying);
+      });
+
+      // New Seed
+      document.getElementById('btn-seed').addEventListener('click', (e) => {
+        e.stopPropagation();
+        currentSeed = (currentSeed + 13) % 9999 + 1;
+        buildScene(currentSeed);
+        gustStrength = 0.8;
+        if (!isPlaying) renderFrame(animTime);
+        showToast(`Susunan buket #${currentSeed}`);
+      });
+
+      // Save PNG
+      document.getElementById('btn-save').addEventListener('click', (e) => {
+        e.stopPropagation();
+        try {
+          const link = document.createElement('a');
+          link.download = `daisy-lily-hydrangea-${currentSeed}.png`;
+          link.href = canvas.toDataURL('image/png');
+          link.click();
+          showToast('Wallpaper PNG tersimpan');
+        } catch {
+          showToast('Gagal menyimpan gambar');
+        }
+      });
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.style.opacity = '1';
+        toastEl.style.transform = 'translateY(0)';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.style.opacity = '0';
+          toastEl.style.transform = 'translateY(8px)';
+        }, 2000);
+      }
+
+      // Main Animation Loop
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        lastFrameTime = now;
+        if (isPlaying) {
+          animTime += dt;
+          renderFrame(animTime);
+        }
+        requestAnimationFrame(loop);
+      }
+
+      let resizeTimer = null;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(handleResize, 120);
+      });
+
+      window.onload = () => {
+        handleResize();
+        requestAnimationFrame(loop);
+      };
+    })();
+  </script>
+</body>
+</html>
